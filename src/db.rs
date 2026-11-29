@@ -202,9 +202,8 @@ pub async fn resolve_reply(
 ///
 /// A message is one row whatever it carries: the text representation in
 /// `message`, the message object itself in `raw`, and — when it carries media —
-/// what that media is in the `media_*` columns. Old rows from the removed S3 media
-/// archiver are rows of their own — `file_uploaded`, carrying `sha256` / `s3_*` and the identity of
-/// the message it belongs to — so no row of this table is ever written twice.
+/// what that media is in the `media_*` columns. No row of this table is ever
+/// written twice.
 #[derive(Row, Serialize, Default, Clone)]
 pub struct Event {
     pub date_time: u32,
@@ -308,8 +307,7 @@ pub struct Event {
     /// the `message` of the send — or of the previous edit — of the same message,
     /// so it is not stored again here.
     pub diff: String,
-    /// What the message carries besides text. `sha256` / `s3_*` are set only on
-    /// old `file_uploaded` rows from the removed media archiver.
+    /// What the message carries besides text.
     pub media_type: String,
     pub file_name: String,
     pub mime_type: String,
@@ -340,9 +338,6 @@ pub struct Event {
     /// own, so the one this update did not carry is 0.
     pub views: u32,
     pub forwards: u32,
-    pub sha256: String,
-    pub s3_bucket: String,
-    pub s3_key: String,
     /// Whose numbering `message_id` is in (migration 049): 0 for the first
     /// account and for every channel, the account's user id on a later
     /// account's private-chat and basic-group rows. Set by the database layer
