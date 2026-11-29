@@ -75,8 +75,6 @@ async fn discover(app: &App) -> Option<Vec<AdminChat>> {
             LogLine::new(Tone::Info, "admin", "chats")
                 .body(&body)
                 .print();
-            app.admin_chats
-                .set(found.iter().map(|c| c.chat_id).collect());
             Some(found)
         }
         Err(e) => {
