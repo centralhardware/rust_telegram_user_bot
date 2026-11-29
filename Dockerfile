@@ -25,7 +25,7 @@ RUN cargo build --release --locked && ls -la /app/target/release/telegram*
 
 FROM debian:trixie-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/target/release/telegram_user_bot /app/telegram_user_bot
 
