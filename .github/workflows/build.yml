@@ -15,15 +15,6 @@ on:
       - ".github/workflows/build.yml"
   pull_request:
     branches: [ "**" ]
-    paths:
-      - "src/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "build.rs"
-      - "migrations/**"
-      - "Dockerfile"
-      - ".dockerignore"
-      - ".github/workflows/build.yml"
 
 permissions:
   contents: read
