@@ -117,32 +117,80 @@ fn cached_answer(entry: Option<&Cached>, at: u32) -> Option<Verdict> {
     (entry.verdict.banned || at.saturating_sub(entry.at) < CLEAN_FOR).then(|| entry.verdict.clone())
 }
 
-/// One HTTP request to lols.bot, for `lols_requests` (migration 054). A log of
-/// its own, kept apart from the message tables: it says how much the bot leans
-/// on lols.bot, not anything about a message.
-#[derive(Row, Serialize, Debug, Clone)]
-pub struct LolsRequest {
-    pub ts: u32,
+/// One HTTP request to lols.bot, as [`Lols::record`] counts it.
+struct Request {
+    ts: u32,
+    endpoint: &'static str,
+    status: u16,
+    success: bool,
+    duration_ms: u32,
+    /// The API's `banned`; `None` for the dump or a failed request.
+    banned: Option<bool>,
+    /// Ids in a downloaded dump, 0 otherwise.
+    ids: u32,
+}
+
+/// One day's requests to one endpoint, for `lols_daily_stats` (migration 058).
+/// Only these counts are kept, not the requests themselves. Partial: each
+/// flush writes what came in since the last one, and the table's
+/// AggregatingMergeTree adds the rows up.
+#[derive(Row, Serialize, Debug, Clone, Default, PartialEq)]
+pub struct LolsDailyStats {
+    /// Days since 1970-01-01 (ClickHouse `Date`), UTC.
+    pub day: u16,
     /// `account` (api.lols.bot/account) or `banlist` (the dump).
     pub endpoint: &'static str,
-    /// The user asked about; 0 for the dump.
-    pub user_id: i64,
-    /// HTTP status, 0 when no response came (timeout, connection error).
-    pub status: u16,
-    pub success: bool,
-    pub error: String,
-    pub duration_ms: u32,
-    /// The API's `banned`, `None` for the dump or a failed request.
-    pub banned: Option<bool>,
-    /// Ids in a downloaded dump, 0 otherwise (and for a 304).
-    pub ids: u32,
+    pub requests: u64,
+    pub failures: u64,
+    /// Failures with no response at all (timeout, connection error).
+    pub no_response: u64,
+    /// API answers that said `banned`.
+    pub banned: u64,
+    pub duration_ms_sum: u64,
+    pub duration_ms_max: u32,
+    /// Most ids seen in a downloaded dump that day.
+    pub ids_max: u32,
 }
+
+impl LolsDailyStats {
+    fn add(&mut self, r: &Request) {
+        self.requests += 1;
+        if !r.success {
+            self.failures += 1;
+            if r.status == 0 {
+                self.no_response += 1;
+            }
+        }
+        if r.banned == Some(true) {
+            self.banned += 1;
+        }
+        self.duration_ms_sum += u64::from(r.duration_ms);
+        self.duration_ms_max = self.duration_ms_max.max(r.duration_ms);
+        self.ids_max = self.ids_max.max(r.ids);
+    }
+
+    /// Adds another partial row of the same day and endpoint.
+    fn merge(&mut self, o: &Self) {
+        self.requests += o.requests;
+        self.failures += o.failures;
+        self.no_response += o.no_response;
+        self.banned += o.banned;
+        self.duration_ms_sum += o.duration_ms_sum;
+        self.duration_ms_max = self.duration_ms_max.max(o.duration_ms_max);
+        self.ids_max = self.ids_max.max(o.ids_max);
+    }
+}
+
+/// How often the counts go to `lols_daily_stats`.
+const FLUSH_EVERY: Duration = Duration::from_secs(300);
 
 pub struct Lols {
     /// Off in tests: every answer is "not spam" and nothing goes out.
     enabled: bool,
-    /// Where `lols_requests` goes. `None` in tests.
+    /// Where `lols_daily_stats` goes. `None` in tests.
     db: Option<Arc<ClickhouseDb>>,
+    /// Counts not written yet, by (day, endpoint).
+    stats: Mutex<HashMap<(u16, &'static str), LolsDailyStats>>,
     http: reqwest::Client,
     dump: RwLock<Dump>,
     cache: Mutex<HashMap<i64, Cached>>,
@@ -166,6 +214,7 @@ impl Lols {
                 .expect("http client"),
             dump: RwLock::default(),
             cache: Mutex::default(),
+            stats: Mutex::default(),
         }
     }
 
@@ -180,6 +229,15 @@ impl Lols {
                 if let Err(e) = refresher.refresh_dump().await {
                     warn!("lols: banlist download failed, keeping the previous one: {e:#}");
                 }
+            }
+        });
+        let flusher = Arc::clone(&lols);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(FLUSH_EVERY);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                flusher.flush().await;
             }
         });
         lols
@@ -204,17 +262,11 @@ impl Lols {
         }
         let started = std::time::Instant::now();
         let (result, status) = ask(&self.http, user_id).await;
-        self.log(LolsRequest {
+        self.record(Request {
             ts: at,
             endpoint: "account",
-            user_id,
             status,
             success: result.is_ok(),
-            error: result
-                .as_ref()
-                .err()
-                .map(|e| format!("{e:#}"))
-                .unwrap_or_default(),
             duration_ms: started.elapsed().as_millis() as u32,
             banned: result.as_ref().ok().map(|v| v.banned),
             ids: 0,
@@ -249,14 +301,46 @@ impl Lols {
         }
     }
 
-    /// Writes a request to `lols_requests`, without waiting on it.
-    fn log(&self, row: LolsRequest) {
-        let Some(db) = self.db.clone() else { return };
-        tokio::spawn(async move {
-            if let Err(e) = db.write_lols_request(&row).await {
-                warn!("lols: logging a request: {e:#}");
+    /// Counts a request towards its day.
+    fn record(&self, r: Request) {
+        if self.db.is_none() {
+            return;
+        }
+        let day = (r.ts / 86_400) as u16;
+        self.stats
+            .lock()
+            .unwrap()
+            .entry((day, r.endpoint))
+            .or_insert_with(|| LolsDailyStats {
+                day,
+                endpoint: r.endpoint,
+                ..Default::default()
+            })
+            .add(&r);
+    }
+
+    /// Writes the counts so far to `lols_daily_stats`. On a failed write they
+    /// go back, to be tried with the next flush.
+    async fn flush(&self) {
+        let Some(db) = &self.db else { return };
+        let rows: Vec<LolsDailyStats> = std::mem::take(&mut *self.stats.lock().unwrap())
+            .into_values()
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        if let Err(e) = db.write_lols_daily_stats(&rows).await {
+            warn!("lols: writing daily stats: {e:#}");
+            let mut stats = self.stats.lock().unwrap();
+            for row in rows {
+                let entry = stats.entry((row.day, row.endpoint)).or_insert_with(|| LolsDailyStats {
+                    day: row.day,
+                    endpoint: row.endpoint,
+                    ..Default::default()
+                });
+                entry.merge(&row);
             }
-        });
+        }
     }
 
     /// Downloads the dump when it has changed, and logs the request.
@@ -264,17 +348,11 @@ impl Lols {
         let started = std::time::Instant::now();
         let mut status = 0;
         let result = self.download_dump(&mut status).await;
-        self.log(LolsRequest {
+        self.record(Request {
             ts: now(),
             endpoint: "banlist",
-            user_id: 0,
             status,
             success: result.is_ok(),
-            error: result
-                .as_ref()
-                .err()
-                .map(|e| format!("{e:#}"))
-                .unwrap_or_default(),
             duration_ms: started.elapsed().as_millis() as u32,
             banned: None,
             ids: *result.as_ref().unwrap_or(&0) as u32,

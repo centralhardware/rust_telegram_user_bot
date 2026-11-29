@@ -1,10 +1,10 @@
-//! `lols_requests`: every HTTP request the spam checker makes to lols.bot.
+//! `lols_daily_stats`: per-day counts of the spam checker's requests to lols.bot.
 
 use super::*;
-use crate::lols::LolsRequest;
+use crate::lols::LolsDailyStats;
 
 impl ClickhouseDb {
-    pub async fn write_lols_request(&self, row: &LolsRequest) -> DbResult<()> {
-        Ok(insert_rows(&self.ch, "lols_requests", std::slice::from_ref(row)).await?)
+    pub async fn write_lols_daily_stats(&self, rows: &[LolsDailyStats]) -> DbResult<()> {
+        Ok(insert_rows(&self.ch, "lols_daily_stats", rows).await?)
     }
 }
