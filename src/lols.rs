@@ -130,10 +130,8 @@ struct Request {
     ids: u32,
 }
 
-/// One day's requests to one endpoint, for `lols_daily_stats` (migration 058).
-/// Only these counts are kept, not the requests themselves. Partial: each
-/// flush writes what came in since the last one, and the table's
-/// AggregatingMergeTree adds the rows up.
+/// Requests to one endpoint on one day, for `lols_daily_stats` (migration 058).
+/// Written one request at a time; the table adds the rows up per day.
 #[derive(Row, Serialize, Debug, Clone, Default, PartialEq)]
 pub struct LolsDailyStats {
     /// Days since 1970-01-01 (ClickHouse `Date`), UTC.
@@ -168,29 +166,13 @@ impl LolsDailyStats {
         self.duration_ms_max = self.duration_ms_max.max(r.duration_ms);
         self.ids_max = self.ids_max.max(r.ids);
     }
-
-    /// Adds another partial row of the same day and endpoint.
-    fn merge(&mut self, o: &Self) {
-        self.requests += o.requests;
-        self.failures += o.failures;
-        self.no_response += o.no_response;
-        self.banned += o.banned;
-        self.duration_ms_sum += o.duration_ms_sum;
-        self.duration_ms_max = self.duration_ms_max.max(o.duration_ms_max);
-        self.ids_max = self.ids_max.max(o.ids_max);
-    }
 }
-
-/// How often the counts go to `lols_daily_stats`.
-const FLUSH_EVERY: Duration = Duration::from_secs(300);
 
 pub struct Lols {
     /// Off in tests: every answer is "not spam" and nothing goes out.
     enabled: bool,
     /// Where `lols_daily_stats` goes. `None` in tests.
     db: Option<Arc<ClickhouseDb>>,
-    /// Counts not written yet, by (day, endpoint).
-    stats: Mutex<HashMap<(u16, &'static str), LolsDailyStats>>,
     http: reqwest::Client,
     dump: RwLock<Dump>,
     cache: Mutex<HashMap<i64, Cached>>,
@@ -214,7 +196,6 @@ impl Lols {
                 .expect("http client"),
             dump: RwLock::default(),
             cache: Mutex::default(),
-            stats: Mutex::default(),
         }
     }
 
@@ -229,15 +210,6 @@ impl Lols {
                 if let Err(e) = refresher.refresh_dump().await {
                     warn!("lols: banlist download failed, keeping the previous one: {e:#}");
                 }
-            }
-        });
-        let flusher = Arc::clone(&lols);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(FLUSH_EVERY);
-            interval.tick().await;
-            loop {
-                interval.tick().await;
-                flusher.flush().await;
             }
         });
         lols
@@ -301,46 +273,22 @@ impl Lols {
         }
     }
 
-    /// Counts a request towards its day.
+    /// Writes a request as a one-request row of `lols_daily_stats`, without
+    /// waiting on it. The Buffer in front batches the inserts and the
+    /// AggregatingMergeTree folds them into one row per day and endpoint.
     fn record(&self, r: Request) {
-        if self.db.is_none() {
-            return;
-        }
-        let day = (r.ts / 86_400) as u16;
-        self.stats
-            .lock()
-            .unwrap()
-            .entry((day, r.endpoint))
-            .or_insert_with(|| LolsDailyStats {
-                day,
-                endpoint: r.endpoint,
-                ..Default::default()
-            })
-            .add(&r);
-    }
-
-    /// Writes the counts so far to `lols_daily_stats`. On a failed write they
-    /// go back, to be tried with the next flush.
-    async fn flush(&self) {
-        let Some(db) = &self.db else { return };
-        let rows: Vec<LolsDailyStats> = std::mem::take(&mut *self.stats.lock().unwrap())
-            .into_values()
-            .collect();
-        if rows.is_empty() {
-            return;
-        }
-        if let Err(e) = db.write_lols_daily_stats(&rows).await {
-            warn!("lols: writing daily stats: {e:#}");
-            let mut stats = self.stats.lock().unwrap();
-            for row in rows {
-                let entry = stats.entry((row.day, row.endpoint)).or_insert_with(|| LolsDailyStats {
-                    day: row.day,
-                    endpoint: row.endpoint,
-                    ..Default::default()
-                });
-                entry.merge(&row);
+        let Some(db) = self.db.clone() else { return };
+        let mut row = LolsDailyStats {
+            day: (r.ts / 86_400) as u16,
+            endpoint: r.endpoint,
+            ..Default::default()
+        };
+        row.add(&r);
+        tokio::spawn(async move {
+            if let Err(e) = db.write_lols_daily_stats(&row).await {
+                warn!("lols: logging a request: {e:#}");
             }
-        }
+        });
     }
 
     /// Downloads the dump when it has changed, and logs the request.

@@ -1,7 +1,6 @@
--- lols.bot requests are no longer logged one by one: the checker counts them
--- in memory and writes per-day totals every 5 minutes (`src/lols.rs`). Each
--- flush is a partial row; the engine adds them up, so read with sum()/max()
--- GROUP BY day, endpoint.
+-- lols.bot requests are no longer kept one by one: each request is inserted
+-- as a one-request row through lols_daily_stats_buffer, and the engine folds
+-- them into per-day totals. Read with sum()/max() GROUP BY day, endpoint.
 CREATE TABLE IF NOT EXISTS telegram_user_bot.lols_daily_stats
 (
     `day` Date COMMENT 'UTC day of the requests.',
@@ -16,6 +15,16 @@ CREATE TABLE IF NOT EXISTS telegram_user_bot.lols_daily_stats
 )
 ENGINE = AggregatingMergeTree
 ORDER BY (endpoint, day);
+
+CREATE TABLE IF NOT EXISTS telegram_user_bot.lols_daily_stats_buffer AS telegram_user_bot.lols_daily_stats
+ENGINE = Buffer(
+    'telegram_user_bot',
+    lols_daily_stats,
+    1,
+    10, 60,
+    100, 10000,
+    65536, 10485760
+);
 
 -- Fold the per-request log into the daily table, then drop it.
 INSERT INTO telegram_user_bot.lols_daily_stats
