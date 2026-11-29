@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use super::{
-    AdminAction, Db, DbResult, DeletedMessage, Event, EventKind, MediaFile, MessageInfo, ReplyRow,
+    AdminAction, Db, DbResult, DeletedMessage, Event, EventKind, MessageInfo, ReplyRow,
     ReplyTarget, TelegramSession,
 };
 use crate::state::peer_names::PeerNames;
@@ -17,7 +17,6 @@ use crate::state::poll_info::PollInfo;
 pub struct FakeDb {
     pub events: Mutex<Vec<Event>>,
     pub peer_names: Mutex<HashMap<i64, PeerNames>>,
-    pub media_files: Mutex<Vec<MediaFile>>,
     pub admin_actions: Mutex<Vec<AdminAction>>,
     pub sessions: Mutex<Vec<TelegramSession>>,
 }
@@ -197,20 +196,6 @@ impl Db for FakeDb {
                 question: e.poll_question.clone(),
                 options: e.poll_options.clone(),
             })
-    }
-
-    async fn find_media_file(&self, kind: &str, tg_id: i64) -> Option<MediaFile> {
-        self.media_files
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|f| f.kind == kind && f.tg_id == tg_id)
-            .cloned()
-    }
-
-    async fn remember_media_file(&self, file: MediaFile) {
-        self.media_files.lock().unwrap().push(file);
     }
 
     async fn load_peer_names(&self, peer_id: i64) -> Option<PeerNames> {

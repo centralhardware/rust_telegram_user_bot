@@ -1,5 +1,5 @@
 //! Everything the bot runs on, built once in `main` and handed down: the
-//! Telegram client, the database, object storage, settings, and the small
+//! Telegram client, the database, settings, and the small
 //! caches that live as long as the process. Nothing here is reached through a
 //! global, so a function's signature says what it needs, and a test can build
 //! an `App` over a fake database.
@@ -11,10 +11,8 @@ use grammers_client::Client;
 use crate::db::Db;
 use crate::db::session::ClickhouseSession;
 use crate::handlers::backfill_chat::RunningBackfills;
-use crate::handlers::media::MediaQueue;
 use crate::handlers::polls::PollCounts;
 use crate::lols::Lols;
-use crate::s3::Storage;
 use crate::state::admin_chats::AdminChats;
 use crate::state::claims::Claims;
 use crate::state::log_ignore::LogIgnore;
@@ -24,8 +22,6 @@ use crate::state::topic::TopicNames;
 pub struct App {
     pub tg: Client,
     pub db: Arc<dyn Db>,
-    /// `None` when S3 is not configured, which leaves media archiving off.
-    pub storage: Option<Storage>,
     /// The session the client runs on, kept so a backfill can ask it what it
     /// knows about a peer. `None` in tests.
     pub session: Option<Arc<ClickhouseSession>>,
@@ -42,7 +38,6 @@ pub struct App {
     /// The lols.bot spam check of message senders. Shared by all of them.
     pub lols: Arc<Lols>,
     pub admin_chats: AdminChats,
-    pub media: MediaQueue,
     pub topics: TopicNames,
     pub names_written: WrittenNames,
     pub polls: PollCounts,
@@ -53,7 +48,6 @@ impl App {
     pub fn new(
         tg: Client,
         db: Arc<dyn Db>,
-        storage: Option<Storage>,
         session: Option<Arc<ClickhouseSession>>,
         me: u64,
         ignored: Arc<LogIgnore>,
@@ -62,7 +56,6 @@ impl App {
         App {
             tg,
             db,
-            storage,
             session,
             me,
             ignored,
@@ -70,7 +63,6 @@ impl App {
             console: true,
             lols: Arc::new(Lols::disabled()),
             admin_chats: AdminChats::default(),
-            media: MediaQueue::default(),
             topics: TopicNames::default(),
             names_written: WrittenNames::default(),
             polls: PollCounts::default(),
@@ -112,7 +104,6 @@ impl App {
         App::new(
             Client::new(pool.handle),
             db,
-            None,
             None,
             1,
             Arc::new(LogIgnore::default()),

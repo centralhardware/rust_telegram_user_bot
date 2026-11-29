@@ -5,7 +5,6 @@ mod events;
 mod handlers;
 mod lols;
 mod render;
-mod s3;
 mod schedulers;
 mod session;
 mod setup;
@@ -129,7 +128,6 @@ async fn connect_account(
         App::new(
             client,
             Arc::new(db.for_account(me, name)),
-            s3::Storage::from_env(),
             Some(session),
             me,
             Arc::clone(ignored),
@@ -138,9 +136,7 @@ async fn connect_account(
         .with_lols(Arc::clone(lols))
         .with_console(console),
     );
-    handlers::start_media(Arc::clone(&app));
-    // Before any update is handled: until the admin chats are known, media
-    // posted in them would not be archived, and nothing catches up on it.
+    // Before any update is handled, so the admin chats are known.
     schedulers::start(Arc::clone(&app)).await;
     Ok((app, updates))
 }

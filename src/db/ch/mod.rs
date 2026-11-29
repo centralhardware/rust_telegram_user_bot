@@ -9,8 +9,8 @@ use log::{debug, error, warn};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AdminAction, Db, DbResult, DeletedMessage, EVENTS, Event, EventKind, MediaFile, MessageInfo,
-    ReplyRow, ReplyTarget, TelegramSession,
+    AdminAction, Db, DbResult, DeletedMessage, EVENTS, Event, EventKind, MessageInfo, ReplyRow,
+    ReplyTarget, TelegramSession,
 };
 use crate::state::peer_names::PeerNames;
 use crate::state::poll_info::PollInfo;
@@ -207,7 +207,6 @@ struct LastChatRow {
 mod admin_actions;
 mod events;
 mod lols;
-mod media_files;
 mod peer_names;
 mod recent;
 mod user_sessions;
@@ -260,14 +259,6 @@ impl Db for ClickhouseDb {
 
     async fn find_poll(&self, poll_id: i64) -> Option<PollInfo> {
         ClickhouseDb::find_poll(self, poll_id).await
-    }
-
-    async fn find_media_file(&self, kind: &str, tg_id: i64) -> Option<MediaFile> {
-        ClickhouseDb::find_media_file(self, kind, tg_id).await
-    }
-
-    async fn remember_media_file(&self, file: MediaFile) {
-        ClickhouseDb::remember_media_file(self, file).await
     }
 
     async fn load_peer_names(&self, peer_id: i64) -> Option<PeerNames> {

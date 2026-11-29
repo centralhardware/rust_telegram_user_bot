@@ -25,9 +25,9 @@ pub enum EventKind {
     /// belongs to the message the action names, and carries the action rather
     /// than a text.
     Service,
-    /// The archiver stored a message's file in S3. Its own row, naming the
-    /// message it belongs to -- never the send row written a second time,
-    /// which would be a duplicate the counters cannot tell from a real message.
+    /// The former S3 media archiver stored a message's file. Nothing writes it
+    /// any more; kept so older rows still read.
+    #[allow(dead_code)]
     FileUploaded,
     /// A message pinned, and its undoing. A pin in a group is also announced
     /// as a service message; an unpin, and anything outside a group, is

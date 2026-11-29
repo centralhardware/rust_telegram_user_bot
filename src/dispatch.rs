@@ -63,9 +63,6 @@ pub static NEW_MESSAGE: &[&dyn Handler<NewMessage>] = &[
     // pins, and nothing after this sees it.
     &Service,
     &Save,
-    // After the save: the archiver writes the same row again once the file is
-    // in S3, so it needs the row as it was logged.
-    &Media,
     &AutoCat,
     // After the save: `!backfill` is a message like any other, and belongs in
     // the log with the rest.
@@ -258,18 +255,6 @@ impl Handler<NewMessage> for Save {
             match saved {
                 Ok(event) => m.event = Some(event),
                 Err(e) => error!("Failed to save message: {e:#}"),
-            }
-            Flow::Continue
-        })
-    }
-}
-
-struct Media;
-impl Handler<NewMessage> for Media {
-    fn handle<'a>(&'a self, m: &'a mut NewMessage) -> Step<'a, Flow> {
-        Box::pin(async move {
-            if let Some(event) = &m.event {
-                handlers::save_media(&m.app, &m.message, event).await;
             }
             Flow::Continue
         })

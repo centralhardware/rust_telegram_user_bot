@@ -3,9 +3,7 @@
 A Telegram **user** bot: it logs in as a person's own account, not a bot account,
 and records everything that happens in that account's chats to ClickHouse. That
 covers messages sent and received, edits with word diffs, deletions, reactions,
-pins, polls, view counters, ephemeral messages and service actions. It also
-archives media from chats the account administers to S3, and keeps those chats'
-admin logs.
+pins, polls, view counters, ephemeral messages and service actions. It also keeps the admin logs of chats the account administers.
 
 Built on [grammers](https://codeberg.org/Lonami/grammers) (MTProto) and the
 `clickhouse` crate.
@@ -20,17 +18,16 @@ Telegram ──MTProto──▶ grammers UpdateStream
                            ▼
                      dispatch::handle ── NEW_MESSAGE pipeline ─┐
                            │                                   │ BackfillReply → Service → Save
-                           │                                   │ → Media → AutoCat → BackfillCommand
+                           │                                   │ → AutoCat → BackfillCommand
                            │── edits / deletions ──────────────┤
                            └── RAW handlers (ephemeral, reactions, pins, polls, views)
                                                                │
                                                                ▼
                                      app.db (Db trait) ─▶ ClickHouse (events_log_buffer)
-                                     app.media queue ───▶ S3 (one download worker)
 ```
 
 - **`App`** (`src/app.rs`) holds everything the bot runs on: the Telegram
-  client, the database, S3, settings and the caches. It is built once in `main`
+  client, the database, settings and the caches. It is built once in `main`
   and passed down, so there are no globals.
 - **`dispatch`** is the one place that says which handlers run and in what
   order. Handlers return errors, and the pipeline logs them.
@@ -70,7 +67,6 @@ readers query the base tables, which are at most a minute behind.
 |---|---|
 | `events_log` (+ `events_log_buffer`) | One row per event. The `event` column is `send`, `edit`, `delete`, `reaction`, `service`, `pin`, `unpin`, `poll`, `views` or `file_uploaded`. `raw` keeps the message as Telegram sent it. |
 | `peer_names` (+ buffer) | Display names and usernames for every peer seen, keyed by Bot API dialog id |
-| `media_files` | Which S3 object a Telegram photo or document is already stored as |
 | `lols_daily_stats` | Per-day counts of the spam check's requests to lols.bot (API and banlist): requests, failures, timeouts, bans, timings |
 | `admin_actions` | Admin-log events of the chats the account administers |
 | `user_sessions` | The account's other sessions |
@@ -85,9 +81,6 @@ readers query the base tables, which are at most a minute behind.
 |---|---|---|
 | `TG_ID`, `TG_HASH` | yes | Telegram API id and hash (my.telegram.org) |
 | `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE` | yes | Where the log and the session live |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | no | Media archive. Leave them out and archiving is off. |
-| `S3_REGION` | no | Default `garage` (path-style addressing is always on) |
-| `MEDIA_MAX_MB` | no | Largest file to archive. Default 20. |
 | `LOG_IGNORE_CHATS` | no | Comma-separated chat ids to keep out of the console. They are still logged to the database. |
 | `PROOFREAD_URL` | no | Turns on proofreading (e.g. `http://10.168.0.55:8787/proofread`, the headless-Claude service in dotclaude): outgoing text messages are checked by Claude and edited in place to fix typos, misspelled words and names, and punctuation. A fix that changes more than single words' spelling (rephrasing, adding or dropping words) is rejected in code. Messages with formatting, forwards and commands are skipped. |
 | `PROOFREAD_SKIP_CHATS` | no | Comma-separated chat ids never to proofread |
